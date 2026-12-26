@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Aarushi-bhatia/jobqueue-demo/demojobs"
 	"github.com/Aarushi-bhatia/jobqueue-demo/queue"
 )
 
@@ -26,7 +27,7 @@ func main() {
 // run holds the real program. Unlike main it can return an error, and its
 // deferred calls always run (log.Fatal would skip them).
 func run(logger *log.Logger) error {
-	handlers, err := newHandlers()
+	handlers, err := demojobs.NewHandlers()
 	if err != nil {
 		return err
 	}
@@ -59,21 +60,6 @@ func run(logger *log.Logger) error {
 	pool.Run(ctx)
 	printSummary(q.Stats(), total, time.Since(start))
 	return nil
-}
-
-// newHandlers registers one handler per kind of job.
-func newHandlers() (*queue.Registry, error) {
-	r := queue.NewRegistry()
-	if err := r.Register("send-email", emailHandler{failRate: 0.3}); err != nil {
-		return nil, err
-	}
-	if err := r.Register("resize-image", imageHandler{failRate: 0.3}); err != nil {
-		return nil, err
-	}
-	if err := r.Register("generate-report", reportHandler{failRate: 0.5}); err != nil {
-		return nil, err
-	}
-	return r, nil
 }
 
 // addJobs fills the queue with the demo's jobs.

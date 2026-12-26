@@ -1,4 +1,5 @@
-package main
+// Package demojobs has the pretend handlers that both demo programs run.
+package demojobs
 
 import (
 	"context"
@@ -54,6 +55,21 @@ func (h reportHandler) Handle(_ context.Context, _ *queue.Job) error {
 		return errors.New("database is busy")
 	}
 	return nil
+}
+
+// NewHandlers registers one handler per kind of job.
+func NewHandlers() (*queue.Registry, error) {
+	r := queue.NewRegistry()
+	if err := r.Register("send-email", emailHandler{failRate: 0.3}); err != nil {
+		return nil, err
+	}
+	if err := r.Register("resize-image", imageHandler{failRate: 0.3}); err != nil {
+		return nil, err
+	}
+	if err := r.Register("generate-report", reportHandler{failRate: 0.5}); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // simulateWork sleeps for base plus up to 50% more, so that workers drift

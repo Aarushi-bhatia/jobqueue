@@ -1,4 +1,8 @@
-# How it works
+# How it works: the in-memory queue
+
+This is the first version, where everything happens inside one program. It is the simplest place to
+see the ideas. [HOW_DISTRIBUTED_WORKS.md](HOW_DISTRIBUTED_WORKS.md) covers the version that runs
+across several machines.
 
 ## The idea
 
@@ -110,11 +114,12 @@ shared data fits that more simply.
 
 **What happens if a worker crashes mid-job?**
 If a handler panics, the worker recovers, counts it as a failed attempt and carries on. If the whole
-program is killed, all jobs are lost, because they exist only in memory.
+program is killed, all jobs are lost, because they exist only in memory. The distributed version
+fixes that.
 
 **What if a job never finishes?**
-It holds its worker forever, and the program will not exit until you press Ctrl+C twice. The fix
-would be a time limit per job, using `context.WithTimeout`.
+It holds its worker forever, and the program will not exit until you press Ctrl+C twice. The
+distributed version adds a time limit per job, using `context.WithTimeout`.
 
 **Why use an interface for handlers?**
 It lets us add a new kind of job without changing the queue: write a type with a `Handle` method and
@@ -134,8 +139,5 @@ other service becomes the limit. For jobs that keep the processor busy, there is
 the number of CPU cores.
 
 **What is missing for production?**
-- Storage, so that jobs survive a restart.
-- A pause between retries that grows each time. Retries here happen immediately.
-- A time limit per job.
-- Removing old jobs. Finished jobs stay in memory, and `Next` searches the whole list each time.
-- A way to add jobs from other programs, such as an HTTP API, and monitoring.
+Jobs are lost when the program stops, only one program can work on them, retries happen immediately,
+and there are no priorities or time limits. The distributed version adds all of these.

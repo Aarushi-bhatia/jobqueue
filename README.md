@@ -1,69 +1,98 @@
-# jobqueue-demo
+# Job queue in Go
 
-A small in-memory job queue in Go. Several workers take jobs from one shared queue, run them at
-the same time, and retry the ones that fail. It uses only the standard library.
+A job queue does slow work, such as sending emails or building reports, in the background. Workers
+take jobs from the queue, run them at the same time, and retry the ones that fail.
 
-## Run it
+There are two versions, and both run the same job handlers:
 
-You need Go 1.27.5 or newer.
+| | In-memory (`queue/`) | Distributed (`distqueue/`) |
+|---|---|---|
+| Runs in | one program | many processes or machines |
+| Jobs stored in | memory | PostgreSQL |
+| Waiting line | a Go slice | a Redis sorted set |
+| Order | oldest first | priority, then oldest |
+| Retries | at once | after a growing delay |
+| Out of retries | marked failed | dead letters, can be requeued |
+| Worker process dies | jobs are lost | another worker takes over |
+| Needs | Go | Go and Docker |
+
+The jobs in both demos only pretend to work: they sleep briefly and sometimes fail at random.
+
+## Run the distributed version
+
+Start PostgreSQL, Redis and 3 worker containers, and follow the workers' logs:
+
+```sh
+docker compose up -d --build
+docker compose logs -f worker
+```
+
+In a second terminal, add 12 jobs and look at the results:
+
+```sh
+go run ./cmd/jobqueue add-demo
+go run ./cmd/jobqueue status
+go run ./cmd/jobqueue dead          # jobs that ran out of retries
+go run ./cmd/jobqueue requeue 12    # try one of them again, by its job number
+```
+
+One job, `send-fax`, has no handler on purpose, so it always ends up in the dead letters.
+
+**Kill a worker mid-job** and watch the others take over its jobs:
+
+```sh
+go run ./cmd/jobqueue add-demo && docker kill jobqueue-demo-worker-1
+```
+
+About 8 seconds later, the log shows a `RECOVER` line for each job it was holding. `docker compose up -d`
+brings the worker back.
+
+**Stop everything:** `docker compose down` keeps the jobs for next time. `docker compose down -v`
+deletes them.
+
+### Sample output
+
+```
+4f03e9dc418b [worker 1] START  job #10  send-email      high   attempt 2/3
+4f03e9dc418b [worker 1] RETRY  job #10  send-email      high   attempt 2/3: mail server timed out (again in 2s)
+4f03e9dc418b [worker 1] DEAD   job #12  send-fax        high   attempt 3/3: job name "send-fax": no handler registered (moved to dead letters)
+4f03e9dc418b [worker 1] START  job #10  send-email      high   attempt 3/3
+4f03e9dc418b [worker 1] DONE   job #10  send-email      high   attempt 3/3
+4f03e9dc418b RECOVER job #26 generate-report: its worker stopped mid-job; now pending
+```
+
+The first column is the container the line came from.
+
+## Run the in-memory version
+
+This needs only Go 1.27.5 or newer:
 
 ```sh
 go run ./cmd/demo
 ```
 
-The demo adds 10 jobs and runs them with 3 workers. The jobs only pretend to work: they sleep
-briefly and sometimes fail at random, so every run is different. It takes a few seconds.
-
-One job, `send-fax`, has no handler on purpose, so every full run shows a job running out of
-retries.
-
-Press **Ctrl+C** to stop early: running jobs finish and no new ones start. Press it again to quit
-at once.
-
-## Sample output
-
-```
-23:37:40 Starting 3 workers for 10 jobs (Ctrl+C to stop)
-23:37:40 [worker 2] START  job #1  send-email      attempt 1/3
-23:37:40 [worker 3] START  job #3  generate-report attempt 1/2
-23:37:40 [worker 1] START  job #2  resize-image    attempt 1/3
-23:37:41 [worker 2] RETRY  job #1  send-email      attempt 1/3: mail server timed out
-23:37:41 [worker 2] START  job #1  send-email      attempt 2/3
-...
-23:37:41 [worker 2] FAILED job #5  send-fax        attempt 2/2: job name "send-fax": no handler registered (no retries left)
-...
-23:37:43 [worker 3] DONE   job #10 send-email      attempt 1/3
-23:37:43 [worker 2] DONE   job #9  resize-image    attempt 1/3
-
-Summary (10 jobs in 3.3s)
-  done:             8
-  failed for good:  2
-```
-
-| Log word | Meaning |
-|----------|---------|
-| `START`  | a worker began an attempt |
-| `DONE`   | the job succeeded |
-| `RETRY`  | the attempt failed; the job will be tried again |
-| `FAILED` | the attempt failed and no retries are left |
+It runs 10 jobs with 3 workers in a few seconds and prints a summary. Press Ctrl+C to stop early:
+running jobs finish first.
 
 ## Test it
 
 ```sh
-go test -race ./...
-go vet ./...
-gofmt -l .      # prints nothing when everything is formatted
+docker compose up -d --wait postgres redis
+JOBQUEUE_TEST=1 go test -race ./...
 ```
+
+Without `JOBQUEUE_TEST=1`, the tests that need PostgreSQL and Redis are skipped.
 
 ## Code layout
 
-| File | What is in it |
+| Path | What is in it |
 |------|---------------|
-| `queue/job.go`, `queue/status.go` | a job, its statuses and the allowed changes between them |
-| `queue/queue.go` | the shared job list and its mutex |
-| `queue/handler.go` | the `Handler` interface and the registry of handlers by job name |
-| `queue/worker.go` | what one worker does |
-| `queue/pool.go` | starting N workers and waiting for them |
-| `cmd/demo/` | the demo program |
+| `queue/` | the in-memory queue, and the `Handler` interface both versions use |
+| `distqueue/store.go`, `schema.sql` | jobs in PostgreSQL |
+| `distqueue/line.go` | the waiting line in Redis |
+| `distqueue/queue.go` | the queue that joins them, and the sweep that repairs problems |
+| `distqueue/worker.go` | the workers |
+| `demojobs/` | the pretend handlers |
+| `cmd/demo/`, `cmd/jobqueue/` | the two programs |
 
-[HOW_IT_WORKS.md](HOW_IT_WORKS.md) explains the design.
+How each version works: [in-memory](HOW_IT_WORKS.md), [distributed](HOW_DISTRIBUTED_WORKS.md).

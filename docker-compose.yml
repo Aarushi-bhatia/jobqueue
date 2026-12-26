@@ -1,0 +1,43 @@
+name: jobqueue-demo
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: # for this local demo only; never use such a password for real
+      POSTGRES_USER: jobqueue
+      POSTGRES_PASSWORD: jobqueue
+      POSTGRES_DB: jobqueue
+    ports: # unusual port, so it does not clash with a PostgreSQL you already run
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck: # -h: the image's first-time setup only listens on a socket
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "jobqueue"]
+      interval: 1s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  worker:
+    build: .
+    command: ["worker"]
+    environment:
+      DATABASE_URL: postgres://jobqueue:jobqueue@postgres:5432/jobqueue
+      REDIS_ADDR: redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 3
+
+volumes:
+  postgres-data:
